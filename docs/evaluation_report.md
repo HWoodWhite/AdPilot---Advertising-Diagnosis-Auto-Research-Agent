@@ -17,7 +17,7 @@
 | Evidence Coverage | **100.00%** | 诊断/研究案例含 Observed Facts、RAG 引用或拒答说明及免责实验方案 |
 | Out-of-KB Abstention Accuracy | **100.00%** | 域外问题及未公开内部参数提问拒答准确率 |
 | Task Completion Rate | **100.00%** | 所有端到端案例综合通过率 |
-| Latency (Mean / P50 / P95) | **101.1 / 129.9 / 153.4 ms** | 含 DuckDB 查询、统计检验、Mix-Shift 分解、RAG 与图编排 |
+| Latency (Mean / P50 / P95) | **97.8 / 126.5 / 152.5 ms** | 含 DuckDB 查询、统计检验、Mix-Shift 分解、RAG 与图编排 |
 
 ## 分场景通过率明细
 
