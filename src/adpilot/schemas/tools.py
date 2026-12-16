@@ -12,7 +12,7 @@ from adpilot.schemas.metrics import (
     MetricSummary,
     PeriodComparison,
 )
-from adpilot.schemas.rag import RetrievalResult
+from adpilot.schemas.rag import LiteratureSearchResult, RetrievalResult
 from adpilot.schemas.report import ExperimentPlan
 
 
@@ -99,6 +99,18 @@ class RetrieveAdKnowledgeInput(BaseModel):
 
 class RetrieveAdKnowledgeOutput(BaseModel):
     retrieval: RetrievalResult
+
+
+class SearchAdLiteratureInput(BaseModel):
+    query: str = Field(..., min_length=2)
+    funnel_stages: list[str] = Field(default_factory=list)
+    top_k: int = Field(default=3, ge=1, le=8)
+    enable_live_arxiv: bool = False
+    language: Literal["zh", "en"] = "zh"
+
+
+class SearchAdLiteratureOutput(BaseModel):
+    result: LiteratureSearchResult
 
 
 class GenerateExperimentPlanInput(BaseModel):

@@ -21,6 +21,10 @@ def render_markdown_report(report: DiagnosisReport) -> str:
         f"- **{'运行模式 / 意图' if zh else 'Mode / Intent'}**: `{report.mode}` / `{report.intent}`"
     )
     lines.append(f"- **{'耗时' if zh else 'Latency'}**: `{report.latency_ms:.1f} ms`")
+    if report.trace_id:
+        lines.append(
+            f"- **Trace ID**: `{report.trace_id}` (`langfuse_exported={report.langfuse_exported}`)"
+        )
     lines.append("")
 
     lines.append(f"## {'核心结论摘要' if zh else 'Executive Summary'}")
@@ -49,16 +53,19 @@ def render_markdown_report(report: DiagnosisReport) -> str:
     if report.anomaly_report and report.anomaly_report.detected_anomalies:
         lines.append(f"## {'异常检测结果 (Observed Anomalies)' if zh else 'Detected Anomalies'}")
         lines.append(
-            "| Metric | Type | Baseline | Current | Pct Change | Z-Score | IQR Breach | Start Date |"
+            "| Metric | Type | Baseline | Current | Pct Change | Z-Score | MAD Z | CUSUM CP | Methods | Start Date |"
         )
-        lines.append("|---|---|---|---|---|---|---|---|")
+        lines.append("|---|---|---|---|---|---|---|---|---|---|")
         for a in report.anomaly_report.detected_anomalies:
             b_s = f"{a.baseline_value:.4f}" if a.baseline_value is not None else "N/A"
             c_s = f"{a.current_value:.4f}" if a.current_value is not None else "N/A"
             p_s = f"{a.pct_change:+.1%}" if a.pct_change is not None else "N/A"
             z_s = f"{a.z_score:+.2f}" if a.z_score is not None else "N/A"
+            mad_s = f"{a.modified_z_score:+.2f}" if a.modified_z_score is not None else "N/A"
+            cp_s = a.cusum_changepoint_date or "N/A"
+            m_s = ", ".join(a.detection_methods_triggered) or "N/A"
             lines.append(
-                f"| {a.metric.upper()} | `{a.anomaly_type.value}` | {b_s} | {c_s} | {p_s} | {z_s} | {a.iqr_breach} | {a.change_start_date or 'N/A'} |"
+                f"| {a.metric.upper()} | `{a.anomaly_type.value}` | {b_s} | {c_s} | {p_s} | {z_s} | {mad_s} | {cp_s} | {m_s} | {a.change_start_date or 'N/A'} |"
             )
         lines.append("")
 
@@ -128,6 +135,17 @@ def render_markdown_report(report: DiagnosisReport) -> str:
             lines.append(f"- *{p.non_guarantee_disclaimer}*")
             lines.append("")
 
+    if report.literature_references:
+        lines.append(
+            f"## {'自动文献调研参考 (ArXiv References)' if zh else 'Automated Literature References (ArXiv)'}"
+        )
+        for p in report.literature_references:
+            authors = ", ".join(p.authors[:3])
+            lines.append(
+                f"- **[{p.title}]({p.url})** (`arXiv:{p.arxiv_id}`, {p.year}, {authors}, `{p.source}`): {p.summary}"
+            )
+        lines.append("")
+
     if report.citations:
         lines.append(f"## {'广告知识库引用 (RAG Citations)' if zh else 'Knowledge Citations'}")
         for c in report.citations:
@@ -138,6 +156,21 @@ def render_markdown_report(report: DiagnosisReport) -> str:
     elif not report.knowledge_available:
         lines.append(f"## {'知识库检索状态' if zh else 'Knowledge Retrieval Status'}")
         lines.append(f"- {report.knowledge_abstention_reason}")
+        lines.append("")
+
+    if report.agent_messages or report.critic_review:
+        lines.append(
+            f"## {'多智能体协作与 Critic 审校' if zh else 'Multi-Agent Collaboration & Critic Review'}"
+        )
+        if report.critic_review:
+            cr = report.critic_review
+            lines.append(
+                f"- **Critic Verdict**: `approved={cr.approved}`, `revision_round={cr.revision_round}`, `scores={cr.scores}` — {cr.critique_summary}"
+            )
+        for m in report.agent_messages:
+            lines.append(
+                f"- Step {m.step}: `{m.from_agent}` -> `{m.to_agent}` (`{m.stage}`, `{m.latency_ms:.1f} ms`): {m.summary}"
+            )
         lines.append("")
 
     if report.data_quality_warnings:

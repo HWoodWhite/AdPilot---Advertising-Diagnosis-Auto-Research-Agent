@@ -4,9 +4,10 @@ WORKDIR /app
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1
+    PIP_NO_CACHE_DIR=1 \
+    TRACE_LOG_PATH=/app/traces/adpilot_traces.jsonl
 
-COPY requirements.txt pyproject.toml ./
+COPY requirements.txt pyproject.toml README.md ./
 RUN pip install --upgrade pip && pip install -r requirements.txt
 
 COPY src ./src
@@ -17,8 +18,11 @@ COPY eval ./eval
 COPY tests ./tests
 COPY .env.example ./
 
-RUN pip install --no-deps -e .
+RUN pip install --no-deps -e . && mkdir -p /app/traces /app/docs
 
 EXPOSE 8501 8000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health')" || exit 1
 
 CMD ["streamlit", "run", "app/streamlit_app.py", "--server.port=8501", "--server.address=0.0.0.0"]

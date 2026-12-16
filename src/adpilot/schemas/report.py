@@ -11,7 +11,7 @@ from adpilot.schemas.metrics import (
     MetricSummary,
     PeriodComparison,
 )
-from adpilot.schemas.rag import Citation
+from adpilot.schemas.rag import Citation, LiteraturePaper
 
 
 class SampleSizeEstimate(BaseModel):
@@ -72,8 +72,46 @@ class ToolTraceEntry(BaseModel):
     error: Optional[str] = None
 
 
+class AgentMessage(BaseModel):
+    """Structured handoff message between specialized agents in the LangGraph swarm."""
+
+    step: int
+    from_agent: str
+    to_agent: str
+    stage: str
+    summary: str
+    latency_ms: float = 0.0
+
+
+class CriticReview(BaseModel):
+    """Independent CriticAgent audit scorecard with bounded revision support."""
+
+    approved: bool = True
+    revision_round: int = 0
+    issues_found: list[str] = Field(default_factory=list)
+    scores: dict[str, float] = Field(default_factory=dict)
+    critique_summary: str = ""
+
+
+class TraceSpan(BaseModel):
+    """Structured execution span compatible with Langfuse ingestion and local JSONL logs."""
+
+    span_id: str
+    parent_span_id: Optional[str] = None
+    name: str
+    span_type: Literal["agent", "tool", "llm", "critic"] = "agent"
+    agent_role: str
+    status: Literal["ok", "error"] = "ok"
+    started_at: str
+    ended_at: str
+    latency_ms: float
+    input_summary: str = ""
+    output_summary: str = ""
+    metadata: dict = Field(default_factory=dict)
+
+
 class DiagnosisReport(BaseModel):
-    """Structured final output combining Diagnosis Agent and Auto Research Agent."""
+    """Structured final output combining Multi-Agent Diagnosis & Auto Research."""
 
     query: str
     language: Literal["zh", "en"] = "zh"
@@ -92,8 +130,14 @@ class DiagnosisReport(BaseModel):
     knowledge_available: bool = True
     knowledge_abstention_reason: Optional[str] = None
     citations: list[Citation] = Field(default_factory=list)
+    literature_references: list[LiteraturePaper] = Field(default_factory=list)
     auto_research_plans: list[ExperimentPlan] = Field(default_factory=list)
     tool_traces: list[ToolTraceEntry] = Field(default_factory=list)
+    agent_messages: list[AgentMessage] = Field(default_factory=list)
+    critic_review: Optional[CriticReview] = None
+    trace_id: Optional[str] = None
+    trace_spans: list[TraceSpan] = Field(default_factory=list)
+    langfuse_exported: bool = False
     data_quality_warnings: list[str] = Field(default_factory=list)
     validation_passed: bool = True
     repair_applied: bool = False

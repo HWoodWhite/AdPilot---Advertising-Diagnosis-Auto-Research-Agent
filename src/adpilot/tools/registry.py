@@ -11,6 +11,7 @@ from adpilot.analytics.engine import AnalyticsEngine
 from adpilot.anomaly.detector import AnomalyDetector
 from adpilot.data.store import AdDataStore
 from adpilot.rag.retriever import AdKnowledgeRetriever
+from adpilot.research.literature import LiteratureResearcher
 from adpilot.research.planner import AutoResearchPlanner
 from adpilot.schemas.report import ToolTraceEntry
 from adpilot.schemas.tools import (
@@ -26,6 +27,8 @@ from adpilot.schemas.tools import (
     QueryCampaignMetricsOutput,
     RetrieveAdKnowledgeInput,
     RetrieveAdKnowledgeOutput,
+    SearchAdLiteratureInput,
+    SearchAdLiteratureOutput,
 )
 
 TIn = TypeVar("TIn", bound=BaseModel)
@@ -39,9 +42,11 @@ class AdToolRegistry:
         self,
         store: AdDataStore,
         retriever: AdKnowledgeRetriever,
+        literature: Optional[LiteratureResearcher] = None,
     ) -> None:
         self.store = store
         self.retriever = retriever
+        self.literature = literature or LiteratureResearcher()
 
     def _run_validated(
         self,
@@ -283,4 +288,34 @@ class AdToolRegistry:
             output_model=GenerateExperimentPlanOutput,
             fn=_exec,
             summarizer=lambda out: f"Generated {len(out.plans)} A/B experiment plan(s)",
+        )
+
+    def search_ad_literature(
+        self,
+        raw_args: dict,
+        node_name: str = "researcher_agent",
+        step_order: int = 7,
+    ) -> tuple[SearchAdLiteratureOutput, ToolTraceEntry]:
+        def _exec(inp: SearchAdLiteratureInput) -> SearchAdLiteratureOutput:
+            res = self.literature.search(
+                query=inp.query,
+                funnel_stages=inp.funnel_stages,
+                top_k=inp.top_k,
+                enable_live_arxiv=inp.enable_live_arxiv,
+                language=inp.language,
+            )
+            return SearchAdLiteratureOutput(result=res)
+
+        return self._run_validated(
+            node_name=node_name,
+            tool_name="search_ad_literature",
+            step_order=step_order,
+            raw_args=raw_args,
+            input_model=SearchAdLiteratureInput,
+            output_model=SearchAdLiteratureOutput,
+            fn=_exec,
+            summarizer=lambda out: (
+                f"Literature ({out.result.search_mode}): relevant={out.result.has_relevant_papers}, "
+                f"papers={len(out.result.papers)}"
+            ),
         )

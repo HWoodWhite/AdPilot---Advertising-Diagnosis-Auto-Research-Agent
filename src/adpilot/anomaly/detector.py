@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 
 from adpilot.analytics.engine import AnalyticsEngine, safe_divide, safe_pct_change
+from adpilot.anomaly.advanced import compute_advanced_signals
 from adpilot.schemas.anomaly import (
     AnomalyReport,
     AnomalyStatus,
@@ -353,6 +354,8 @@ class AnomalyDetector:
 
         b_vals = base_series_raw.astype(float).to_numpy()
         c_vals = curr_series_raw.astype(float).to_numpy()
+        b_dates = [str(d) for d in base_daily.loc[base_series_raw.index, "date"].tolist()]
+        c_dates = [str(d) for d in curr_daily.loc[curr_series_raw.index, "date"].tolist()]
 
         rolling_mean = float(np.mean(b_vals))
         rolling_std = float(np.std(b_vals, ddof=1)) if len(b_vals) > 1 else 0.0
@@ -385,21 +388,42 @@ class AnomalyDetector:
                 curr_summary.clicks,
             )
 
+        adv = compute_advanced_signals(
+            base_dates=b_dates,
+            baseline_vals=b_vals,
+            curr_dates=c_dates,
+            current_vals=c_vals,
+            direction=rule.direction,
+        )
+
         abs_change = float(curr_val - base_val)
         pct_change = safe_pct_change(base_val, curr_val)
 
         if rule.direction == "drop":
             dir_magnitude_ok = pct_change is not None and pct_change <= rule.pct_threshold
+            gradual_magnitude_ok = (
+                pct_change is not None and pct_change <= rule.pct_threshold * 0.65
+            )
             iqr_breach = bool(curr_daily_mean < iqr_lower)
             z_breach = z_score is not None and z_score <= -rule.z_threshold
             prop_breach = prop_z is not None and prop_z <= -rule.prop_z_threshold
+            mad_breach = adv.modified_z_score is not None and adv.modified_z_score <= -2.5
+            seasonal_ok = (
+                adv.seasonal_z_score is None or adv.seasonal_z_score <= -2.0
+            )
         else:
             dir_magnitude_ok = pct_change is not None and pct_change >= rule.pct_threshold
+            gradual_magnitude_ok = (
+                pct_change is not None and pct_change >= rule.pct_threshold * 0.65
+            )
             iqr_breach = bool(curr_daily_mean > iqr_upper)
             z_breach = z_score is not None and z_score >= rule.z_threshold
             prop_breach = prop_z is not None and prop_z >= rule.prop_z_threshold
+            mad_breach = adv.modified_z_score is not None and adv.modified_z_score >= 2.5
+            seasonal_ok = (
+                adv.seasonal_z_score is None or adv.seasonal_z_score >= 2.0
+            )
 
-        # Also catch extreme directional shift (>30% shift) even if baseline variance was tiny/zero
         extreme_shift = (
             pct_change is not None
             and (
@@ -407,10 +431,46 @@ class AnomalyDetector:
                 or (rule.direction == "spike" and pct_change >= rule.pct_threshold * 1.5)
             )
         )
-        stat_confirmed = z_breach or iqr_breach or prop_breach or extreme_shift
-        is_anomaly = bool(dir_magnitude_ok and stat_confirmed)
+        triggered_methods: list[str] = []
+        if z_breach:
+            triggered_methods.append("z_score")
+        if iqr_breach:
+            triggered_methods.append("iqr")
+        if prop_breach:
+            triggered_methods.append("two_proportion_z")
+        for m in adv.triggered_methods:
+            if m not in triggered_methods:
+                triggered_methods.append(m)
+        if extreme_shift:
+            triggered_methods.append("extreme_pct_shift")
 
-        # Find earliest day in current period breaching directional half-threshold
+        stat_confirmed = (
+            z_breach
+            or iqr_breach
+            or prop_breach
+            or mad_breach
+            or adv.ewma_breach
+            or adv.cusum_breach
+            or extreme_shift
+        )
+        gradual_sustained = (
+            gradual_magnitude_ok
+            and adv.cusum_breach
+            and adv.ewma_breach
+            and seasonal_ok
+        )
+        is_anomaly = bool((dir_magnitude_ok and stat_confirmed) or gradual_sustained)
+
+        # Suppress false alarms driven purely by day-of-week seasonality composition
+        if (
+            is_anomaly
+            and adv.seasonality_suppressed
+            and pct_change is not None
+            and abs(pct_change) < abs(rule.pct_threshold) * 2.0
+        ):
+            is_anomaly = False
+
+        # Find earliest day in current period breaching directional half-threshold or CUSUM changepoint
         change_start_date: Optional[str] = None
         if is_anomaly:
             curr_series_all = _daily_metric_series(curr_daily, rule.metric)
@@ -426,6 +486,10 @@ class AnomalyDetector:
                 if rule.direction == "spike" and day_pct >= rule.pct_threshold * 0.6:
                     change_start_date = str(idx_row)
                     break
+            if adv.cusum_changepoint_date and (
+                change_start_date is None or adv.cusum_changepoint_date >= str(curr_daily["date"].iloc[0])
+            ):
+                change_start_date = adv.cusum_changepoint_date
             if change_start_date is None and len(curr_daily) > 0:
                 change_start_date = str(curr_daily["date"].iloc[0])
 
@@ -434,9 +498,14 @@ class AnomalyDetector:
         )
         pct_str = f"{pct_change:+.1%}" if pct_change is not None else "N/A"
         z_str = f"{z_score:+.2f}" if z_score is not None else "N/A"
+        mad_str = (
+            f"{adv.modified_z_score:+.2f}" if adv.modified_z_score is not None else "N/A"
+        )
+        cusum_str = f"{adv.cusum_score:.2f}" if adv.cusum_score is not None else "N/A"
         summary = (
             f"{rule.metric.upper()} {status.value}: baseline={base_val:.4f}, "
-            f"current={curr_val:.4f} ({pct_str}), z_score={z_str}, iqr_breach={iqr_breach}"
+            f"current={curr_val:.4f} ({pct_str}), z_score={z_str}, mad_z={mad_str}, "
+            f"cusum={cusum_str}, ewma_breach={adv.ewma_breach}, iqr_breach={iqr_breach}"
         )
 
         return ObservedAnomaly(
@@ -454,6 +523,14 @@ class AnomalyDetector:
             iqr_lower=round(iqr_lower, 6),
             iqr_upper=round(iqr_upper, 6),
             iqr_breach=iqr_breach,
+            modified_z_score=adv.modified_z_score,
+            ewma_breach=adv.ewma_breach,
+            ewma_value=adv.ewma_value,
+            cusum_breach=adv.cusum_breach,
+            cusum_score=adv.cusum_score,
+            cusum_changepoint_date=adv.cusum_changepoint_date,
+            seasonal_z_score=adv.seasonal_z_score,
+            detection_methods_triggered=triggered_methods if is_anomaly else [],
             sample_size_baseline=int(s_base),
             sample_size_current=int(s_curr),
             baseline_days=n_base_days,

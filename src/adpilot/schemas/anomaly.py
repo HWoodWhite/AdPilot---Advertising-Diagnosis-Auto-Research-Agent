@@ -52,6 +52,14 @@ class ObservedAnomaly(BaseModel):
     iqr_lower: Optional[float] = None
     iqr_upper: Optional[float] = None
     iqr_breach: bool = False
+    modified_z_score: Optional[float] = None
+    ewma_breach: bool = False
+    ewma_value: Optional[float] = None
+    cusum_breach: bool = False
+    cusum_score: Optional[float] = None
+    cusum_changepoint_date: Optional[str] = None
+    seasonal_z_score: Optional[float] = None
+    detection_methods_triggered: list[str] = Field(default_factory=list)
     sample_size_baseline: int = 0
     sample_size_current: int = 0
     baseline_days: int = 0

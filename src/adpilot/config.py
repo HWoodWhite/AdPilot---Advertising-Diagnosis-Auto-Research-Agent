@@ -40,6 +40,22 @@ class Settings(BaseSettings):
 
     adp_api_url: str = Field(default="http://127.0.0.1:8000", alias="ADP_API_URL")
 
+    langfuse_public_key: str = Field(default="", alias="LANGFUSE_PUBLIC_KEY")
+    langfuse_secret_key: str = Field(default="", alias="LANGFUSE_SECRET_KEY")
+    langfuse_host: str = Field(
+        default="https://cloud.langfuse.com", alias="LANGFUSE_HOST"
+    )
+    enable_local_trace_log: bool = Field(default=True, alias="ENABLE_LOCAL_TRACE_LOG")
+    trace_log_path: Path = Field(
+        default=PROJECT_ROOT / "traces" / "adpilot_traces.jsonl",
+        alias="TRACE_LOG_PATH",
+    )
+
+    enable_live_arxiv: bool = Field(default=False, alias="ENABLE_LIVE_ARXIV")
+    literature_catalog_path: Path = Field(
+        default=PROJECT_ROOT / "knowledge_base" / "literature_catalog.json"
+    )
+
     default_data_path: Path = Field(
         default=PROJECT_ROOT / "data" / "sample_ad_performance.csv"
     )
@@ -55,6 +71,15 @@ class Settings(BaseSettings):
     @property
     def has_embedding_key(self) -> bool:
         return bool(self.embedding_api_key and self.embedding_api_key.strip())
+
+    @property
+    def has_langfuse_keys(self) -> bool:
+        return bool(
+            self.langfuse_public_key
+            and self.langfuse_public_key.strip()
+            and self.langfuse_secret_key
+            and self.langfuse_secret_key.strip()
+        )
 
 
 def get_settings() -> Settings:

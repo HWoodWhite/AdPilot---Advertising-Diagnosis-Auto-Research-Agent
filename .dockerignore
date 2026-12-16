@@ -1,0 +1,12 @@
+.venv/
+.git/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+traces/
+.env
+.DS_Store
+*.zip
+docs/*.md
+!README.md

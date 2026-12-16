@@ -1,4 +1,4 @@
-"""LangGraph State definition for AdPilot dual-role workflow."""
+"""LangGraph State definition for AdPilot Multi-Agent collaborative workflow."""
 
 from __future__ import annotations
 
@@ -12,8 +12,10 @@ from adpilot.schemas.metrics import (
     MetricSummary,
     PeriodComparison,
 )
-from adpilot.schemas.rag import RetrievalResult
+from adpilot.schemas.rag import LiteratureSearchResult, RetrievalResult
 from adpilot.schemas.report import (
+    AgentMessage,
+    CriticReview,
     DiagnosisReport,
     ExperimentPlan,
     HypothesisItem,
@@ -30,21 +32,26 @@ class AdPilotGraphState(TypedDict, total=False):
     override_device: Optional[str]
     override_date_start: Optional[str]
     override_date_end: Optional[str]
+    enable_live_arxiv: bool
+    session_id: Optional[str]
+    trace_id: str
     started_at: float
 
     # Parsed Intent
     parsed_intent: ParsedIntent
 
-    # Tool Outputs (Diagnosis Role)
+    # AnalystAgent Outputs
     scope: str
     metric_summary: Optional[MetricSummary]
     grouped_rows: list[DimensionMetricRow]
     period_comparison: Optional[PeriodComparison]
     anomaly_report: Optional[AnomalyReport]
     dimension_breakdowns: list[DimensionBreakdownResult]
-    retrieval_result: Optional[RetrievalResult]
+    data_quality_warnings: list[str]
 
-    # Synthesis & Validation
+    # ResearcherAgent Outputs
+    retrieval_result: Optional[RetrievalResult]
+    literature_result: Optional[LiteratureSearchResult]
     executive_summary: str
     deterministic_summary: str
     observed_facts: list[str]
@@ -54,8 +61,13 @@ class AdPilotGraphState(TypedDict, total=False):
     repair_applied: bool
     repair_notes: list[str]
 
-    # Auto Research Role
+    # ExperimentDesignerAgent Outputs
     auto_research_plans: list[ExperimentPlan]
+
+    # CriticAgent & Multi-Agent Collaboration
+    agent_messages: list[AgentMessage]
+    critic_review: Optional[CriticReview]
+    revision_round: int
 
     # Tracing & Final Report
     tool_traces: list[ToolTraceEntry]

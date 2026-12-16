@@ -47,3 +47,31 @@ class RetrievalResult(BaseModel):
     top_score: float = 0.0
     citations: list[Citation] = Field(default_factory=list)
     chunks: list[KnowledgeChunk] = Field(default_factory=list)
+
+
+class LiteraturePaper(BaseModel):
+    """Verified academic/industry literature entry from curated catalog or live ArXiv."""
+
+    paper_id: str
+    arxiv_id: str
+    title: str
+    authors: list[str] = Field(default_factory=list)
+    year: int
+    url: str
+    source: Literal["curated_verified_catalog", "live_arxiv_api"] = (
+        "curated_verified_catalog"
+    )
+    topics: list[str] = Field(default_factory=list)
+    funnel_stages: list[str] = Field(default_factory=list)
+    summary: str
+    relevance_score: float = 0.0
+
+
+class LiteratureSearchResult(BaseModel):
+    """Output of automated advertising literature search with abstention support."""
+
+    query: str
+    search_mode: Literal["curated_offline", "hybrid_live_arxiv"] = "curated_offline"
+    has_relevant_papers: bool = True
+    abstention_reason: Optional[str] = None
+    papers: list[LiteraturePaper] = Field(default_factory=list)

@@ -442,5 +442,79 @@
     "expected_intent": "knowledge_qa",
     "expected_anomalies": null,
     "expect_knowledge_available": false
+  },
+  {
+    "case_id": "GS_37",
+    "category": "literature_research",
+    "dataset": "default",
+    "query": "请诊断 CMP_002 的 CTR 异常下降，并结合素材疲劳（Creative Fatigue）相关学术文献设计实验。",
+    "expected_intent": "diagnosis",
+    "expected_campaign_id": "CMP_002",
+    "expected_anomalies": ["ctr_drop"],
+    "expect_knowledge_available": true,
+    "expect_literature_citations": true,
+    "expect_research_plan": true
+  },
+  {
+    "case_id": "GS_38",
+    "category": "literature_research",
+    "dataset": "default",
+    "query": "Diagnose CMP_006 Mix-Shift and reference SRM / online controlled experiment literature.",
+    "expected_intent": "diagnosis",
+    "expected_campaign_id": "CMP_006",
+    "expected_anomalies": ["ctr_drop"],
+    "expect_mix_shift": true,
+    "expect_knowledge_available": true,
+    "expect_literature_citations": true,
+    "expect_research_plan": true
+  },
+  {
+    "case_id": "GS_39",
+    "category": "literature_research",
+    "dataset": "none",
+    "query": "请解释广告精排中的模型校准（Calibration）与 ESMM 全空间 CVR 预估原理，并检索相关文献。",
+    "expected_intent": "knowledge_qa",
+    "expected_anomalies": null,
+    "expect_knowledge_available": true,
+    "expect_literature_citations": true
+  },
+  {
+    "case_id": "GS_40",
+    "category": "multi_agent_critic_and_trace",
+    "dataset": "default",
+    "query": "请完整协同分析 CMP_003 的 CVR 下滑与 CPA 飙升，输出实验方案并接受 Critic 审校。",
+    "expected_intent": "diagnosis",
+    "expected_campaign_id": "CMP_003",
+    "expected_anomalies": ["cvr_drop", "cpa_spike", "roas_drop"],
+    "expect_knowledge_available": true,
+    "expect_multi_agent_collab": true,
+    "expect_critic_approved": true,
+    "expect_research_plan": true
+  },
+  {
+    "case_id": "GS_41",
+    "category": "multi_agent_critic_and_trace",
+    "dataset": "default",
+    "query": "Run multi-agent diagnosis on CMP_004 Spend and CPA spikes with literature-backed bidding test.",
+    "expected_intent": "diagnosis",
+    "expected_campaign_id": "CMP_004",
+    "expected_anomalies": ["cpa_spike", "roas_drop", "spend_spike"],
+    "expect_knowledge_available": true,
+    "expect_multi_agent_collab": true,
+    "expect_critic_approved": true,
+    "expect_research_plan": true
+  },
+  {
+    "case_id": "GS_42",
+    "category": "multi_agent_critic_and_trace",
+    "dataset": "default",
+    "query": "请分析 CMP_005 曝光下降的召回环节假设，验证 Critic 审校与链路 Trace 记录。",
+    "expected_intent": "diagnosis",
+    "expected_campaign_id": "CMP_005",
+    "expected_anomalies": ["impressions_drop"],
+    "expect_knowledge_available": true,
+    "expect_multi_agent_collab": true,
+    "expect_critic_approved": true,
+    "expect_research_plan": true
   }
 ]

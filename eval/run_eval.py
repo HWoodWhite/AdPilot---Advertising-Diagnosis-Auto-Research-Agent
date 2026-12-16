@@ -84,6 +84,11 @@ def run_evaluation(mode: str = "deterministic") -> dict[str, Any]:
     evidence_passes = 0
     abstention_total = 0
     abstention_passes = 0
+    lit_checks = 0
+    lit_passes = 0
+    multi_agent_checks = 0
+    multi_agent_passes = 0
+    critic_approved_count = 0
     tasks_completed = 0
     latencies: list[float] = []
 
@@ -108,6 +113,9 @@ def run_evaluation(mode: str = "deterministic") -> dict[str, Any]:
             is_valid = False
         if is_valid:
             valid_outputs += 1
+
+        if rep.critic_review and rep.critic_review.approved:
+            critic_approved_count += 1
 
         # 2. Tool call success rate
         for tr in rep.tool_traces:
@@ -153,17 +161,32 @@ def run_evaluation(mode: str = "deterministic") -> dict[str, Any]:
             if ev_ok:
                 evidence_passes += 1
 
+            multi_agent_checks += 1
+            from_agents = {m.from_agent for m in rep.agent_messages}
+            if {"SupervisorRouter", "AnalystAgent", "ResearcherAgent", "CriticAgent"}.issubset(from_agents) and rep.trace_id:
+                multi_agent_passes += 1
+
         # 6. Out-of-KB abstention accuracy
         kb_ok = rep.knowledge_available == case.get("expect_knowledge_available", True)
         if case["category"] == "out_of_kb_abstention":
             abstention_total += 1
-            if not rep.knowledge_available and len(rep.citations) == 0:
+            if not rep.knowledge_available and len(rep.citations) == 0 and len(rep.literature_references) == 0:
                 abstention_passes += 1
             else:
                 kb_ok = False
 
-        # 7. Case-specific task completion checks
-        checks_passed = is_valid and metric_ok and anom_ok and ev_ok and kb_ok
+        # 7. Literature coverage check
+        lit_ok = True
+        if case.get("expect_literature_citations") is True:
+            lit_checks += 1
+            lit_ok = len(rep.literature_references) >= 1 and all(
+                p.url.startswith("https://arxiv.org/abs/") for p in rep.literature_references
+            )
+            if lit_ok:
+                lit_passes += 1
+
+        # 8. Case-specific task completion checks
+        checks_passed = is_valid and metric_ok and anom_ok and ev_ok and kb_ok and lit_ok
         if rep.intent != case["expected_intent"]:
             checks_passed = False
         if case.get("expect_insufficient_evidence") is True:
@@ -180,6 +203,15 @@ def run_evaluation(mode: str = "deterministic") -> dict[str, Any]:
                 checks_passed = False
         if case.get("expect_unverified_root_cause") is True:
             if rep.verified_root_cause is not None or len(rep.hypotheses) == 0 or len(rep.needs_verification) == 0:
+                checks_passed = False
+        if case.get("expect_multi_agent_collab") is True:
+            from_agents = {m.from_agent for m in rep.agent_messages}
+            if not {"SupervisorRouter", "AnalystAgent", "ResearcherAgent", "ExperimentDesignerAgent", "CriticAgent"}.issubset(from_agents):
+                checks_passed = False
+            if not rep.trace_id or len(rep.trace_spans) < 4:
+                checks_passed = False
+        if case.get("expect_critic_approved") is True:
+            if not (rep.critic_review and rep.critic_review.approved):
                 checks_passed = False
         if case.get("expect_zero_div_safe") is True:
             if rep.metric_summary is None:
@@ -204,6 +236,9 @@ def run_evaluation(mode: str = "deterministic") -> dict[str, Any]:
                 "anomalies_got": [a.anomaly_type.value for a in rep.anomaly_report.detected_anomalies] if rep.anomaly_report else None,
                 "anomalies_expected": exp_anoms,
                 "knowledge_available": rep.knowledge_available,
+                "literature_count": len(rep.literature_references),
+                "critic_approved": rep.critic_review.approved if rep.critic_review else None,
+                "trace_id": rep.trace_id,
                 "tool_calls": len(rep.tool_traces),
                 "latency_ms": rep.latency_ms,
             }
@@ -215,7 +250,7 @@ def run_evaluation(mode: str = "deterministic") -> dict[str, Any]:
 
     summary = {
         "mode": mode,
-        "synthetic_data_disclosure": "All metrics below are measured on AdPilot's 36-case synthetic teaching Golden Set, NOT real ByteDance/TikTok production traffic.",
+        "synthetic_data_disclosure": f"All metrics below are measured on AdPilot's {total_cases}-case synthetic teaching Golden Set, NOT real ByteDance/TikTok production traffic.",
         "total_cases": total_cases,
         "metrics": {
             "metric_calculation_accuracy": round(metric_passes / max(1, metric_checks), 4),
@@ -227,6 +262,9 @@ def run_evaluation(mode: str = "deterministic") -> dict[str, Any]:
             "structured_output_validity": round(valid_outputs / max(1, total_cases), 4),
             "evidence_coverage": round(evidence_passes / max(1, evidence_checks), 4),
             "out_of_kb_abstention_accuracy": round(abstention_passes / max(1, abstention_total), 4),
+            "literature_citation_rate": round(lit_passes / max(1, lit_checks), 4),
+            "multi_agent_collab_rate": round(multi_agent_passes / max(1, multi_agent_checks), 4),
+            "critic_approval_rate": round(critic_approved_count / max(1, total_cases), 4),
             "task_completion_rate": round(tasks_completed / max(1, total_cases), 4),
             "latency_ms_mean": round(float(np.mean(latencies)), 2),
             "latency_ms_p50": round(float(np.percentile(latencies, 50)), 2),
@@ -245,13 +283,14 @@ def run_evaluation(mode: str = "deterministic") -> dict[str, Any]:
 
 def _write_eval_report_md(summary: dict[str, Any], out_path: Path) -> None:
     m = summary["metrics"]
+    n_cats = len(summary["category_breakdown"])
     lines = [
         "# AdPilot Golden Set 自动化评测报告",
         "",
         f"> **数据声明**：{summary['synthetic_data_disclosure']}",
         "",
         f"- **评测模式**：`{summary['mode']}`",
-        f"- **Golden Set 样本规模**：`{summary['total_cases']}` 条（覆盖 12 类诊断与边界场景，中英文混合提问）",
+        f"- **Golden Set 样本规模**：`{summary['total_cases']}` 条（覆盖 {n_cats} 类诊断、文献研究、多智能体审校与边界场景，中英文混合提问）",
         "",
         "## 核心评测指标（真实运行实测结果）",
         "",
@@ -264,8 +303,11 @@ def _write_eval_report_md(summary: dict[str, Any], out_path: Path) -> None:
         f"| Structured Output Validity | **{m['structured_output_validity']:.2%}** | 校验 `DiagnosisReport` Schema 且 `verified_root_cause is None` |",
         f"| Evidence Coverage | **{m['evidence_coverage']:.2%}** | 诊断/研究案例含 Observed Facts、RAG 引用或拒答说明及免责实验方案 |",
         f"| Out-of-KB Abstention Accuracy | **{m['out_of_kb_abstention_accuracy']:.2%}** | 域外问题及未公开内部参数提问拒答准确率 |",
+        f"| Literature Citation Rate | **{m['literature_citation_rate']:.2%}** | 文献研究案例命中真实可核验 ArXiv 论文比例 |",
+        f"| Multi-Agent Collab Rate | **{m['multi_agent_collab_rate']:.2%}** | Supervisor/Analyst/Researcher/Critic 协作与 Trace 完整率 |",
+        f"| Critic Approval Rate | **{m['critic_approval_rate']:.2%}** | 独立 CriticAgent 审校通过率 |",
         f"| Task Completion Rate | **{m['task_completion_rate']:.2%}** | 所有端到端案例综合通过率 |",
-        f"| Latency (Mean / P50 / P95) | **{m['latency_ms_mean']:.1f} / {m['latency_ms_p50']:.1f} / {m['latency_ms_p95']:.1f} ms** | 含 DuckDB 查询、统计检验、Mix-Shift 分解、RAG 与图编排 |",
+        f"| Latency (Mean / P50 / P95) | **{m['latency_ms_mean']:.1f} / {m['latency_ms_p50']:.1f} / {m['latency_ms_p95']:.1f} ms** | 含 DuckDB 查询、MAD/EWMA/CUSUM、Mix-Shift、RAG/文献检索、Multi-Agent 与 Trace |",
         "",
         "## 分场景通过率明细",
         "",
@@ -286,14 +328,14 @@ def _write_eval_report_md(summary: dict[str, Any], out_path: Path) -> None:
             )
     else:
         lines.append("## 未通过案例明细")
-        lines.append("- 无未通过案例（36/36 全量通过）。")
+        lines.append(f"- 无未通过案例（{summary['total_cases']}/{summary['total_cases']} 全量通过）。")
     lines.append("")
 
     out_path.write_text("\n".join(lines), encoding="utf-8")
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run AdPilot 36-case Golden Set evaluation.")
+    parser = argparse.ArgumentParser(description="Run AdPilot Golden Set evaluation.")
     parser.add_argument(
         "--mode",
         choices=["deterministic", "llm"],

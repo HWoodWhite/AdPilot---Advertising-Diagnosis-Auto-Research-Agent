@@ -22,8 +22,10 @@ from adpilot.analytics.engine import AnalyticsEngine
 from adpilot.anomaly.detector import AnomalyDetector
 from adpilot.config import get_settings
 from adpilot.data.store import AdDataStore
+from adpilot.observability.tracer import AdPilotTracer
 from adpilot.rag.retriever import AdKnowledgeRetriever
 from adpilot.reporting.markdown import render_markdown_report
+from adpilot.research.literature import LiteratureResearcher
 from adpilot.schemas.anomaly import AnomalyStatus
 from adpilot.schemas.report import DiagnosisReport
 
@@ -31,6 +33,11 @@ from adpilot.schemas.report import DiagnosisReport
 @st.cache_resource
 def get_retriever() -> AdKnowledgeRetriever:
     return AdKnowledgeRetriever()
+
+
+@st.cache_resource
+def get_literature() -> LiteratureResearcher:
+    return LiteratureResearcher()
 
 
 @st.cache_resource
@@ -50,15 +57,17 @@ def _fmt_num(v: float | None, prefix: str = "", dec: int = 2) -> str:
 
 def main() -> None:
     st.set_page_config(
-        page_title="AdPilot — Advertising Diagnosis & Auto Research Agent",
+        page_title="AdPilot — Multi-Agent Advertising Diagnosis & Auto Research",
         page_icon="📊",
         layout="wide",
     )
 
     cfg = get_settings()
     retriever = get_retriever()
+    literature = get_literature()
+    tracer = AdPilotTracer(settings=cfg)
 
-    st.title("AdPilot — 广告投放诊断与 Auto Research Agent")
+    st.title("AdPilot — 广告投放诊断与 Multi-Agent Auto Research")
     st.caption(
         "声明：内置示例数据与知识库均为公开原理与合成教学数据（Synthetic Teaching Data），不代表任何公司内部生产系统、真实广告数据或线上参数。"
     )
@@ -143,7 +152,7 @@ def main() -> None:
         device_filter = None if sel_device == "ALL" else sel_device
 
         st.divider()
-        st.header("3. 执行引擎与 LLM 设置")
+        st.header("3. 执行引擎与 P2 能力设置")
         exec_backend = st.radio(
             "调用链路",
             options=["本地直连核心引擎 (Recommended)", "连接独立 FastAPI 服务"],
@@ -166,9 +175,16 @@ def main() -> None:
         elif llm_mode_choice.startswith("llm"):
             mode_arg = "llm"
 
+        enable_live_arxiv = st.checkbox(
+            "启用实时 ArXiv 文献增量检索",
+            value=cfg.enable_live_arxiv,
+            help="默认使用已核验的 12 篇 ArXiv 离线文献索引（确定性可复现）；勾选后追加实时 ArXiv Atom API 查询。",
+        )
+
         st.caption(
-            f"LLM Key: {'已配置' if cfg.has_llm_key else '未配置 (无Key确定性可运行)'} | "
-            f"KB Chunks: {len(retriever.chunks)}"
+            f"LLM Key: {'已配置' if cfg.has_llm_key else '未配置 (无Key模式)'} | "
+            f"Langfuse: {'已配置' if cfg.has_langfuse_keys else '本地JSONL'} | "
+            f"KB: {len(retriever.chunks)} | 文献库: {literature.catalog_size}"
         )
 
     # ---------------- Data Quality & Core Metrics ----------------
@@ -210,11 +226,12 @@ def main() -> None:
         f"{_fmt_pct(summary.lp_view_rate)} | {_fmt_num(summary.avg_frequency, dec=1)}",
     )
 
-    tab_trends, tab_agent, tab_rag = st.tabs(
+    tab_trends, tab_agent, tab_rag, tab_traces = st.tabs(
         [
-            "趋势图与异常检测 (Analytics & Anomalies)",
-            "AI 诊断 Agent 与 Auto Research",
-            "广告知识库检索 (Hybrid RAG)",
+            "趋势图与高级异常检测",
+            "Multi-Agent 诊断与文献研究",
+            "广告知识库与文献检索",
+            "可观测性与链路追踪 (Langfuse / Local)",
         ]
     )
 
@@ -318,7 +335,12 @@ def main() -> None:
                     "Current": round(o.current_value, 4) if o.current_value is not None else None,
                     "Pct Change": f"{o.pct_change:+.1%}" if o.pct_change is not None else "N/A",
                     "Z-Score": round(o.z_score, 2) if o.z_score is not None else None,
+                    "MAD Z": round(o.modified_z_score, 2) if o.modified_z_score is not None else None,
+                    "EWMA": o.ewma_breach,
+                    "CUSUM CP": o.cusum_changepoint_date or "-",
+                    "Seasonal Z": round(o.seasonal_z_score, 2) if o.seasonal_z_score is not None else None,
                     "IQR Breach": o.iqr_breach,
+                    "Triggered Methods": ", ".join(o.detection_methods_triggered) or "-",
                     "Note / Reason": o.insufficient_evidence_reason or o.change_start_date or "Normal",
                 }
                 for o in anom_report.observations
@@ -367,7 +389,7 @@ def main() -> None:
                         use_container_width=True,
                     )
 
-    # ---------------- Tab 2: Diagnosis Agent & Auto Research ----------------
+    # ---------------- Tab 2: Multi-Agent Diagnosis & Auto Research ----------------
     with tab_agent:
         st.markdown("### 输入自然语言广告诊断问题")
         example_cols = st.columns(3)
@@ -392,8 +414,8 @@ def main() -> None:
         )
         user_query = st.text_area("诊断问题（支持中文与英文提问）", value=default_q, height=85)
 
-        if st.button("运行 Diagnosis & Auto Research Agent", type="primary"):
-            with st.spinner("正在执行 LangGraph 诊断与 Auto Research 工作流..."):
+        if st.button("运行 Multi-Agent 诊断与自动研究", type="primary"):
+            with st.spinner("正在执行 Supervisor -> Analyst -> Researcher -> ExperimentDesigner -> Critic 多智能体工作流..."):
                 report: DiagnosisReport
                 if exec_backend == "连接独立 FastAPI 服务":
                     dataset_id = "default" if data_source.startswith("内置合成") else "edge_cases"
@@ -416,13 +438,20 @@ def main() -> None:
                             "device": device_filter,
                             "date_start": date_start_str,
                             "date_end": date_end_str,
+                            "enable_live_arxiv": enable_live_arxiv,
                         },
                         timeout=60.0,
                     )
                     diag_resp.raise_for_status()
                     report = DiagnosisReport.model_validate(diag_resp.json())
                 else:
-                    agent = AdPilotAgent(store=store, retriever=retriever, settings=cfg)
+                    agent = AdPilotAgent(
+                        store=store,
+                        retriever=retriever,
+                        settings=cfg,
+                        literature=literature,
+                        tracer=tracer,
+                    )
                     report = agent.run(
                         query=user_query,
                         mode=mode_arg,  # type: ignore[arg-type]
@@ -431,6 +460,7 @@ def main() -> None:
                         device=device_filter,
                         date_start=date_start_str,
                         date_end=date_end_str,
+                        enable_live_arxiv=enable_live_arxiv,
                     )
                 st.session_state["last_report"] = report
 
@@ -438,7 +468,7 @@ def main() -> None:
         if report_obj is not None:
             st.success(
                 f"诊断完成 | Mode: `{report_obj.mode}` | Intent: `{report_obj.intent}` | "
-                f"Scope: `{report_obj.scope}` | Validation: `{report_obj.validation_passed}` | "
+                f"Scope: `{report_obj.scope}` | Trace: `{report_obj.trace_id}` | "
                 f"Latency: `{report_obj.latency_ms:.1f} ms`"
             )
             st.markdown("#### 核心结论摘要")
@@ -446,6 +476,17 @@ def main() -> None:
             st.caption(
                 f"Verified Root Cause: `{report_obj.verified_root_cause}`（严格遵守观测不等同于已确认业务根因原则）"
             )
+
+            if report_obj.critic_review:
+                cr = report_obj.critic_review
+                with st.expander(
+                    f"CriticAgent 独立审校评分卡 (Approved={cr.approved}, Overall={cr.scores.get('overall', 1.0):.2f}, Revisions={cr.revision_round})",
+                    expanded=False,
+                ):
+                    s_cols = st.columns(5)
+                    for idx, (k, v) in enumerate(cr.scores.items()):
+                        s_cols[idx % 5].metric(k, f"{v:.2f}")
+                    st.caption(cr.critique_summary)
 
             col_f, col_v = st.columns(2)
             with col_f:
@@ -498,6 +539,13 @@ def main() -> None:
                         st.markdown(f"**Rollback Criteria**: {plan.rollback_criteria}")
                         st.caption(plan.non_guarantee_disclaimer)
 
+            if report_obj.literature_references:
+                st.markdown("#### 自动文献调研参考 (ArXiv Literature Citations)")
+                for p in report_obj.literature_references:
+                    st.markdown(
+                        f"- **[{p.title}]({p.url})** (`arXiv:{p.arxiv_id}`, {p.year}, `{p.source}`): {p.summary}"
+                    )
+
             if report_obj.citations:
                 st.markdown("#### 广告领域知识库引用 (RAG Citations)")
                 for c in report_obj.citations:
@@ -507,6 +555,23 @@ def main() -> None:
                     )
             elif not report_obj.knowledge_available:
                 st.warning(f"知识库拒答提示：{report_obj.knowledge_abstention_reason}")
+
+            if report_obj.agent_messages:
+                with st.expander("Multi-Agent 协作消息流 (Supervisor -> Analyst -> Researcher -> ExperimentDesigner -> Critic)", expanded=False):
+                    msg_df = pd.DataFrame(
+                        [
+                            {
+                                "Step": m.step,
+                                "From": m.from_agent,
+                                "To": m.to_agent,
+                                "Stage": m.stage,
+                                "Latency (ms)": m.latency_ms,
+                                "Summary": m.summary,
+                            }
+                            for m in report_obj.agent_messages
+                        ]
+                    )
+                    st.dataframe(msg_df, use_container_width=True)
 
             with st.expander("Agent 工具调用链路 Trace (Pydantic Validated)", expanded=False):
                 trace_df = pd.DataFrame(
@@ -533,27 +598,95 @@ def main() -> None:
                 mime="text/markdown",
             )
 
-    # ---------------- Tab 3: RAG Explorer ----------------
+    # ---------------- Tab 3: RAG & Literature Explorer ----------------
     with tab_rag:
-        st.markdown("### 广告知识库 Hybrid RAG 调试器 (BM25 + Dense SVD/API + RRF + Rerank)")
-        rag_q = st.text_input(
-            "输入广告领域知识问题",
-            value="召回、粗排、精排、混排有什么区别？eCPM 如何计算？",
-        )
-        if st.button("检索知识库"):
-            res = retriever.retrieve(rag_q, top_k=4)
-            st.write(
-                f"Mode: `{res.retrieval_mode}` | Sufficient: `{res.has_sufficient_knowledge}` | Top Score: `{res.top_score}`"
+        col_kb, col_lit = st.columns(2)
+        with col_kb:
+            st.markdown("### 广告知识库 Hybrid RAG")
+            rag_q = st.text_input(
+                "输入广告领域知识问题",
+                value="召回、粗排、精排、混排有什么区别？eCPM 如何计算？",
             )
-            if not res.has_sufficient_knowledge:
-                st.warning(res.abstention_reason or "Knowledge base abstained.")
-            for c in res.citations:
-                with st.expander(
-                    f"[{c.doc_id} v{c.version}] {c.title} — {c.section} (score={c.score:.3f})",
-                    expanded=True,
-                ):
-                    st.write(c.snippet)
-                    st.caption(f"Source Note: {c.source_note} | BM25={c.bm25_score:.2f} | Dense={c.dense_score:.3f}")
+            if st.button("检索知识库"):
+                res = retriever.retrieve(rag_q, top_k=4)
+                st.write(
+                    f"Mode: `{res.retrieval_mode}` | Sufficient: `{res.has_sufficient_knowledge}` | Top Score: `{res.top_score}`"
+                )
+                if not res.has_sufficient_knowledge:
+                    st.warning(res.abstention_reason or "Knowledge base abstained.")
+                for c in res.citations:
+                    with st.expander(
+                        f"[{c.doc_id} v{c.version}] {c.title} — {c.section} (score={c.score:.3f})",
+                        expanded=True,
+                    ):
+                        st.write(c.snippet)
+                        st.caption(f"Source Note: {c.source_note} | BM25={c.bm25_score:.2f} | Dense={c.dense_score:.3f}")
+
+        with col_lit:
+            st.markdown("### 自动文献调研 (Verified ArXiv + Live Search)")
+            lit_q = st.text_input(
+                "输入广告算法/实验研究关键词",
+                value="creative fatigue CTR prediction sample ratio mismatch",
+            )
+            if st.button("检索广告学术文献"):
+                l_res = literature.search(
+                    lit_q, top_k=3, enable_live_arxiv=enable_live_arxiv, language="zh"
+                )
+                st.write(
+                    f"Mode: `{l_res.search_mode}` | Relevant: `{l_res.has_relevant_papers}`"
+                )
+                if not l_res.has_relevant_papers:
+                    st.warning(l_res.abstention_reason or "No relevant papers found.")
+                for p in l_res.papers:
+                    with st.expander(
+                        f"[{p.arxiv_id} | {p.year}] {p.title}",
+                        expanded=True,
+                    ):
+                        st.write(p.summary)
+                        st.markdown(f"Authors: {', '.join(p.authors)} | [ArXiv Link]({p.url}) | `{p.source}`")
+
+    # ---------------- Tab 4: Observability & Tracing ----------------
+    with tab_traces:
+        st.markdown("### 可观测性与链路追踪 (Langfuse Batch API + Local JSONL)")
+        st.info(
+            f"Langfuse 状态：{'已配置并启用远程导出' if cfg.has_langfuse_keys else '未配置 Key，当前自动写入本地 JSONL'} | "
+            f"本地轨迹文件：`{cfg.trace_log_path}`"
+        )
+        recent = tracer.read_recent_traces(limit=15)
+        if not recent:
+            st.caption("暂无轨迹记录；在 Tab 2 运行一次 Multi-Agent 诊断后即可在此查看完整 Span 链路与 Critic 评分。")
+        else:
+            summary_rows = [
+                {
+                    "Trace ID": tr["trace_id"],
+                    "Timestamp": tr["started_at"],
+                    "Mode": tr["mode"],
+                    "Latency (ms)": tr["latency_ms"],
+                    "Spans": len(tr.get("spans", [])),
+                    "Critic Overall": tr.get("scores", {}).get("overall", None),
+                    "Query": tr["query"][:80],
+                }
+                for tr in recent
+            ]
+            st.dataframe(pd.DataFrame(summary_rows), use_container_width=True)
+
+            latest = recent[0]
+            if latest.get("spans"):
+                st.markdown(f"#### 最新一次 Span 明细 (`{latest['trace_id']}`)")
+                sp_df = pd.DataFrame(
+                    [
+                        {
+                            "Agent Role": s["agent_role"],
+                            "Span": s["name"],
+                            "Type": s["span_type"],
+                            "Status": s["status"],
+                            "Latency (ms)": s["latency_ms"],
+                            "Output": s["output_summary"],
+                        }
+                        for s in latest["spans"]
+                    ]
+                )
+                st.dataframe(sp_df, use_container_width=True)
 
 
 if __name__ == "__main__":
